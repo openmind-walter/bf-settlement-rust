@@ -270,7 +270,7 @@ async fn settle_markets(
                 if let Some(data) = json.get("data") {
                     if let Some(array) = data.as_array() {
                         let len = array.len();
-                        println!("{} | [{}-SETTLED] {} bets", bf_account, get_current_datetime(), len);
+                        println!("{} | [{}-SETTLED] {} bets", get_current_datetime(), bf_account, len);
                     } else {
                         println!("[Error?] 'data' is not an array: {:?}", data);
                         return settled_markets;
