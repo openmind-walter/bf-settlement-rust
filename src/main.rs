@@ -232,8 +232,8 @@ async fn settle_markets(
 ) -> Vec<Value> {
     println!(
         "{} | {} | [Unsettled] Inactive Market Ids {:?}",
-        bf_account,
         get_current_datetime(),
+        bf_account,
         &closed_market_ids
     );
 
