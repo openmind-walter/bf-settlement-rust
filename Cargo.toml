@@ -15,12 +15,10 @@ codegen-units = 1
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
+openssl = { version = "0.10.64", features = ["vendored"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0"
-#futures-util = "0.3.30"
-#bf_model = { path = "../bf-model" }
 bf_common_utils = { path = "../bf-common-utils" }
-#tokio-rustls = "0.26"
 reqwest = { version = "0.12.5", features = ["json"] }
 dotenv = "0.15.0"
