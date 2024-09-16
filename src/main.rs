@@ -409,7 +409,8 @@ async fn settle_markets(
     closed_market_ids: &Vec<String>,
 ) -> Vec<Value> {
     println!(
-        "{} [Unsettled] Inactive Market Ids {:?}",
+        "{} | {} | [Unsettled] Inactive Market Ids {:?}",
+        bf_account,
         get_current_datetime(),
         &closed_market_ids
     );
@@ -447,7 +448,7 @@ async fn settle_markets(
                 if let Some(data) = json.get("data") {
                     if let Some(array) = data.as_array() {
                         let len = array.len();
-                        println!("{} [settling-SETTLED] {} bets", get_current_datetime(), len);
+                        println!("{} | [{}-SETTLED] {} bets", bf_account, get_current_datetime(), len);
                     } else {
                         println!("[Error?] 'data' is not an array: {:?}", data);
                         return settled_markets;
@@ -467,8 +468,9 @@ async fn settle_markets(
                             continue;
                         }
                         println!(
-                            "{} {} {} {} {} {} {}",
+                            "{} | {} | {} {} {} {} {} {}",
                             get_current_datetime(),
+                            bf_account, 
                             bet.bet_id,
                             bet.customer_order_ref.clone().unwrap(),
                             bet.bet_outcome,
@@ -542,8 +544,9 @@ async fn unsettled_markets(
                             return;
                         }
                         println!(
-                            "{} [settling-{}] {} bets",
+                            "{} [{}-{}] {} bets",
                             get_current_datetime(),
+                            bf_account,
                             bet_status,
                             len
                         );
@@ -566,8 +569,9 @@ async fn unsettled_markets(
                             continue;
                         }
                         println!(
-                            "{} {} {} {:#?}",
+                            "{} | {} | {} {} {:#?}",
                             get_current_datetime(),
+                            bf_account, 
                             bet.bet_id,
                             bet.customer_order_ref.clone().unwrap(),
                             bet // bet.bet_outcome,
