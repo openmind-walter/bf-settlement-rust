@@ -167,7 +167,6 @@ version = "0.1.0"
 dependencies = [
  "bf_common_utils",
  "dotenv",
- "openssl",
  "reqwest",
  "serde",
  "serde_json",
