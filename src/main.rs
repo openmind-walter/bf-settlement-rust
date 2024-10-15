@@ -155,7 +155,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        api_server(&format!("{}/settle_now", api_server_url), json!({})).await;
+        api_server(&format!("{}/v1/api/settle_now", api_server_url), json!({})).await;
         sleep(Duration::from_secs(180)).await;
     }
 }
