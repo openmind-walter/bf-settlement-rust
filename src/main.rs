@@ -6,8 +6,8 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::env;
 use std::collections::HashSet;
+use std::env;
 
 use tokio::time::{sleep, Duration};
 
@@ -155,14 +155,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        api_server(&format!("{}/settle_now", bf_feed_url), json!({})).await;
         sleep(Duration::from_secs(180)).await;
     }
 }
 
-async fn get_inactive_markets(
-    market_ids: HashSet<String>,
-    bf_feed_url: &String,
-) -> Vec<String> {
+async fn get_inactive_markets(market_ids: HashSet<String>, bf_feed_url: &String) -> Vec<String> {
     let endpoint = format!("{}/market/status", bf_feed_url);
     let prefixed_string: String = market_ids
         .iter()
@@ -270,7 +268,12 @@ async fn settle_markets(
                 if let Some(data) = json.get("data") {
                     if let Some(array) = data.as_array() {
                         let len = array.len();
-                        println!("{} | [{}-SETTLED] {} bets", get_current_datetime(), bf_account, len);
+                        println!(
+                            "{} | [{}-SETTLED] {} bets",
+                            get_current_datetime(),
+                            bf_account,
+                            len
+                        );
                     } else {
                         println!("[Error?] 'data' is not an array: {:?}", data);
                         return settled_markets;
@@ -292,7 +295,7 @@ async fn settle_markets(
                         println!(
                             "{} | {} | {} {} {} {} {} {}",
                             get_current_datetime(),
-                            bf_account, 
+                            bf_account,
                             bet.bet_id,
                             bet.customer_order_ref.clone().unwrap(),
                             bet.bet_outcome,
@@ -390,7 +393,7 @@ async fn unsettled_markets(
                         println!(
                             "{} | {} | {} {} {:#?}",
                             get_current_datetime(),
-                            bf_account, 
+                            bf_account,
                             bet.bet_id,
                             bet.customer_order_ref.clone().unwrap(),
                             bet // bet.bet_outcome,
@@ -429,27 +432,31 @@ fn get_headers() -> HashMap<String, String> {
     return headers;
 }
 
-async fn unsettled(end_point: &str) -> (HashMap<String, HashMap<String, Vec<Value>>>, HashSet<String>) {
+async fn unsettled(
+    end_point: &str,
+) -> (
+    HashMap<String, HashMap<String, Vec<Value>>>,
+    HashSet<String>,
+) {
     let method = Method::GET;
 
     match make_request::<Value>(end_point, method, None, Some(get_headers())).await {
         Ok(response) => {
             // println!("[Unsettled Bets] Status: {} {}", response.status, end_point);
             if let Some(json) = response.json {
-                return extract_bf_bet_ids(json)
+                return extract_bf_bet_ids(json);
             } else {
                 // No JSON returned, return an empty HashMap
                 println!("No JSON");
-                return (HashMap::new(), HashSet::new())
+                return (HashMap::new(), HashSet::new());
             }
         }
         Err(e) => {
             eprintln!("Error: {}", e);
-            return (HashMap::new(), HashSet::new())
+            return (HashMap::new(), HashSet::new());
         }
     };
 }
-
 
 fn get_ids_as_string(values: &Vec<Value>, key: String) -> String {
     values
@@ -465,7 +472,12 @@ fn get_ids_as_string(values: &Vec<Value>, key: String) -> String {
         .join(",") // Join the IDs with a comma
 }
 
-fn extract_bf_bet_ids(json: Value) -> (HashMap<String, HashMap<String, Vec<Value>>>, HashSet<String>) {
+fn extract_bf_bet_ids(
+    json: Value,
+) -> (
+    HashMap<String, HashMap<String, Vec<Value>>>,
+    HashSet<String>,
+) {
     let mut account_map: HashMap<String, HashMap<String, Vec<Value>>> = HashMap::new();
     let mut unique_market_ids: HashSet<String> = HashSet::new();
 
