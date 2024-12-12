@@ -103,6 +103,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let api_server_url_clone = api_server_url.clone();
     let bf_feed_url_clone = bf_feed_url.clone();
 
+    let mut b_initial_run = true ;
     loop {
         let (bet_account_map, market_ids) = unsettled(&end_point).await;
         if !market_ids.is_empty() {
@@ -112,7 +113,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &market_ids
             );
 
-            let closed_market_ids = get_inactive_markets(market_ids, &bf_feed_url_clone).await;
+            let mut closed_market_ids = get_inactive_markets(market_ids.clone(), &bf_feed_url_clone).await;
+            if b_initial_run {
+                closed_market_ids = market_ids.into_iter().collect() ;
+                b_initial_run = false;
+            } 
             if closed_market_ids.is_empty() {
                 println!("{} No Inactive Markets", get_current_datetime());
             } else {
