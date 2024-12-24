@@ -9,6 +9,20 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::env;
 
+use bf_common_utils::get_bf_auth::connect_betfair_tls_stream;
+use bf_common_utils::get_bf_auth::get_bf_auth;
+
+use bf_model::order_change::OrderFilter;
+use bf_model::order_change::OrderSubscription;
+use serde::ser::Error;
+use std::sync::Arc;
+use tokio::io::AsyncBufReadExt;
+use tokio::io::AsyncWriteExt;
+use tokio::io::BufReader;
+use tokio::net::TcpStream;
+use tokio::sync::Mutex;
+use tokio_rustls::TlsStream;
+
 use tokio::time::{sleep, Duration};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -88,6 +102,20 @@ pub struct CancelledBetResponse {
     pub message: String,
 }
 
+fn parse_usernames(parsed_json: Value) -> Vec<String> {
+    let mut usernames = Vec::new();
+
+    if let Some(result_array) = parsed_json["result"].as_array() {
+        for entry in result_array {
+            // Extract the "USERNAME" field as a string
+            if let Some(username) = entry["USERNAME"].as_str() {
+                usernames.push(username.to_string());
+            }
+        }
+    }
+    usernames
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // env_logger::init();
@@ -103,66 +131,98 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let api_server_url_clone = api_server_url.clone();
     let bf_feed_url_clone = bf_feed_url.clone();
 
-    let mut b_initial_run = true ;
-    loop {
-        let (bet_account_map, market_ids) = unsettled(&end_point).await;
-        if !market_ids.is_empty() {
-            println!(
-                "{} [Unsettled] Market Ids {:?}",
-                get_current_datetime(),
-                &market_ids
-            );
+    // Accounts for WebSocket handling
+    // let accounts = vec!["BFHKD04".to_string()];
+    let end_point = format!("{}/v1/api/bf_account/active", api_server_url);
+    let v = api_server(&end_point, json!({})).await;
+    let accounts = parse_usernames(v);
+    println!("BF Accounts {:#?}", accounts);
+    // Spawn the WebSocket task
+    let ws_task = tokio::spawn(async move {
+        let mut handles = Vec::new();
 
-            let mut closed_market_ids = get_inactive_markets(market_ids.clone(), &bf_feed_url_clone).await;
-            if b_initial_run {
-                closed_market_ids = market_ids.into_iter().collect() ;
-                b_initial_run = false;
-            } 
-            if closed_market_ids.is_empty() {
-                println!("{} No Inactive Markets", get_current_datetime());
-            } else {
-                for (bf_account, bet_map) in bet_account_map.iter() {
-                    let unsettled_bets = settle_markets(
-                        bet_map,
-                        &bf_rest_server_url_clone,
-                        &api_server_url_clone,
-                        &bf_account,
-                        &closed_market_ids,
-                    )
-                    .await;
-                    if !unsettled_bets.is_empty() {
-                        // println!("Checking Lapsed / Cancelled Bets {:#?}", unsettled_bets);
-                        unsettled_markets(
-                            &unsettled_bets,
+        for account in accounts {
+            let handle = tokio::spawn(async move {
+                match bet_status(account.clone()).await {
+                    Ok(_) => println!("Success for account: {}", account),
+                    Err(e) => eprintln!("Error for account: {} {}", account, e),
+                }
+            });
+            handles.push(handle);
+        }
+
+        for handle in handles {
+            if let Err(e) = handle.await {
+                eprintln!("WebSocket task error: {:?}", e);
+            }
+        }
+    });
+
+    let mut b_initial_run = true;
+    let loop_task = tokio::spawn(async move {
+        loop {
+            let (bet_account_map, market_ids) = unsettled(&end_point).await;
+            if !market_ids.is_empty() {
+                println!(
+                    "{} [Unsettled] Market Ids {:?}",
+                    get_current_datetime(),
+                    &market_ids
+                );
+
+                let mut closed_market_ids =
+                    get_inactive_markets(market_ids.clone(), &bf_feed_url_clone).await;
+                if b_initial_run {
+                    closed_market_ids = market_ids.into_iter().collect();
+                    b_initial_run = false;
+                }
+                if closed_market_ids.is_empty() {
+                    println!("{} No Inactive Markets", get_current_datetime());
+                } else {
+                    for (bf_account, bet_map) in bet_account_map.iter() {
+                        let unsettled_bets = settle_markets(
+                            bet_map,
                             &bf_rest_server_url_clone,
                             &api_server_url_clone,
                             &bf_account,
-                            "CANCELLED".to_string(),
+                            &closed_market_ids,
                         )
                         .await;
-                        unsettled_markets(
-                            &unsettled_bets,
-                            &bf_rest_server_url_clone,
-                            &api_server_url_clone,
-                            &bf_account,
-                            "LAPSED".to_string(),
-                        )
-                        .await;
-                        unsettled_markets(
-                            &unsettled_bets,
-                            &bf_rest_server_url_clone,
-                            &api_server_url_clone,
-                            &bf_account,
-                            "VOIDED".to_string(),
-                        )
-                        .await;
+                        if !unsettled_bets.is_empty() {
+                            // println!("Checking Lapsed / Cancelled Bets {:#?}", unsettled_bets);
+                            unsettled_markets(
+                                &unsettled_bets,
+                                &bf_rest_server_url_clone,
+                                &api_server_url_clone,
+                                &bf_account,
+                                "CANCELLED".to_string(),
+                            )
+                            .await;
+                            unsettled_markets(
+                                &unsettled_bets,
+                                &bf_rest_server_url_clone,
+                                &api_server_url_clone,
+                                &bf_account,
+                                "LAPSED".to_string(),
+                            )
+                            .await;
+                            unsettled_markets(
+                                &unsettled_bets,
+                                &bf_rest_server_url_clone,
+                                &api_server_url_clone,
+                                &bf_account,
+                                "VOIDED".to_string(),
+                            )
+                            .await;
+                        }
                     }
                 }
             }
+            api_server(&format!("{}/v1/api/settle_now", api_server_url), json!({})).await;
+            sleep(Duration::from_secs(180)).await;
         }
-        api_server(&format!("{}/v1/api/settle_now", api_server_url), json!({})).await;
-        sleep(Duration::from_secs(180)).await;
-    }
+    });
+    tokio::try_join!(ws_task, loop_task)?;
+    Ok(())
 }
 
 async fn get_inactive_markets(market_ids: HashSet<String>, bf_feed_url: &String) -> Vec<String> {
@@ -209,19 +269,24 @@ async fn get_inactive_markets(market_ids: HashSet<String>, bf_feed_url: &String)
     Vec::new()
 }
 
-async fn api_server(endpoint: &str, data: Value) {
+async fn api_server(endpoint: &str, data: Value) -> Value {
     let method = Method::POST;
     match make_request::<Value>(endpoint, method, Some(data.clone()), Some(get_headers())).await {
         Ok(response) => {
-            if let Some(_json) = response.json {
-                // println!("JSON: {}", json);
+            if let Some(json) = response.json {
+                return json;
             } else {
                 println!("{} {}", endpoint, data);
                 eprintln!("Status: {}", response.status);
+                return json!({});
+
                 // println!("No JSON returned.");
             }
         }
-        Err(e) => eprintln!("Error: {}", e),
+        Err(e) => {
+            eprintln!("Error: {}", e);
+            return json!({});
+        }
     }
 }
 
@@ -513,4 +578,238 @@ fn extract_bf_bet_ids(
     }
 
     (account_map, unique_market_ids)
+}
+
+// Bet Status
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Root {
+    pub op: String,
+    pub id: u64,
+    pub clk: String,
+    pub pt: u64,
+    pub oc: Vec<OrderChange>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct OrderChange {
+    pub id: String,
+    pub orc: Option<Vec<OrderRunnerChange>>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct OrderRunnerChange {
+    pub id: u64,
+    pub uo: Option<Vec<UpdateOrder>>,
+    pub mb: Option<Vec<Vec<f64>>>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct UpdateOrder {
+    pub id: String,
+    pub p: f64,
+    pub s: f64,
+    pub side: String,
+    pub status: String,
+    pub pt: String,
+    pub ot: String,
+    pub pd: u64,
+    pub md: Option<u64>,
+    pub avp: Option<f64>,
+    pub sm: f64,
+    pub sr: f64,
+    pub sl: f64,
+    pub sc: f64,
+    pub sv: f64,
+    pub rac: String,
+    pub rc: String,
+    pub rfo: String,
+    pub rfs: String,
+}
+
+async fn handle_order_change(buf: &str) {
+    let order_change: Root = serde_json::from_str(&buf).unwrap();
+    let api_server_url = env::var("API_SERVER_URL").expect("API_SERVER_URL not set");
+
+    let oc = order_change.oc;
+    for o in oc {
+        println!("Market ID {}", o.id);
+        let m_orc = o.orc.unwrap_or(vec![]);
+        for oc in m_orc {
+            if let Some(update_orders) = oc.uo {
+                for update_order in update_orders {
+                    let avg_price = update_order.avp.unwrap_or(0.0);
+                    println!(
+                        "BetID {} AveragePriceMatched {} SizeMatched {} SizeCancelled {} SizeLapsed {} SizeRemaining {} SizeVoided {}",
+                        update_order.id,
+                        update_order.avp.unwrap_or(0.0),
+                        update_order.sm,
+                        update_order.sc,
+                        update_order.sl,
+                        update_order.sr,
+                        update_order.sv
+                    );
+                    if update_order.sm != 0.0
+                        || update_order.sc != 0.0
+                        || update_order.sl != 0.0
+                        || update_order.sv != 0.0
+                    {
+                        let data = serde_json::json!({
+                            "BF_BET_ID": update_order.id,
+                            "MARKET_ID": o.id,
+                            "SIZE_MATCHED": update_order.sm,
+                            "SIZE_REMAINING": update_order.sr,
+                            "SIZE_LAPSED": update_order.sl,
+                            "SIZE_CANCELLED": update_order.sc,
+                            "SIZE_VOIDED": update_order.sv,
+                            "PRICE_MATCHED": avg_price,
+                        });
+                        sleep(Duration::from_secs(1)).await; // Delay
+                        let end_point =
+                            format!("{}/v1/api/bf_placebet/order_change", api_server_url);
+                        api_server(&end_point, data).await;
+                    }
+                }
+            } else {
+                println!("No update orders found for oc ID {}", oc.id);
+            }
+        }
+    }
+}
+
+// async fn store_in_db(data: Option<Value>) {
+//     let api_server_url = env::var("API_SERVER_URL").expect("API_SERVER_URL not set");
+//     let end_point = format!("{}/v1/api/bf_placebet/order_change", api_server_url);
+//     let method = Method::POST;
+//     match make_request::<Value>(&end_point, method, data, Some(get_headers())).await {
+//         Ok(response) => {
+//             if let Some(json) = response.json {
+//                 if let Some(status) = json.get("status").and_then(|v| v.as_str()) {
+//                     if status != "ok" {
+//                         println!("[store_in_db] {:?}", json);
+//                     }
+//                 }
+//             } else {
+//                 println!("** Status: {} {}", response.status, end_point);
+//             }
+//         }
+//         Err(e) => eprintln!("Error: {}", e),
+//     }
+// }
+
+async fn handle_order_subscription(
+    tls_stream: Arc<Mutex<TlsStream<TcpStream>>>,
+) -> Result<(), serde_json::Error> {
+    println!("Subscribing to order change");
+
+    let subscription_request = OrderSubscription {
+        op: "orderSubscription".to_string(),
+        id: 1,
+        order_filter: OrderFilter {},
+        conflateMs: 500,
+        heartbeatMs: 5000,
+        segmentationEnabled: false,
+    };
+
+    let subscription_payload = serde_json::to_string(&subscription_request).unwrap();
+
+    println!("{}", subscription_payload);
+
+    let mut stream = tls_stream.lock().await;
+    if let Err(e) = stream.write_all(subscription_payload.as_bytes()).await {
+        return Err(serde_json::Error::custom(e.to_string()));
+    }
+
+    if let Err(e) = stream.write_all(b"\r\n").await {
+        return Err(serde_json::Error::custom(e.to_string()));
+    }
+
+    Ok(())
+}
+
+async fn bet_status(bf_account: String) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let bf_stream_server = env::var("BF_STREAM_SERVER").expect("BF_STREAM_SERVER not defined");
+    let bf_rest_server_url = env::var("BF_REST_SERVER_URL").expect("BF_REST_SERVER_URL not set");
+
+    loop {
+        // Retrieve authentication credentials
+        let credentials = match get_bf_auth(bf_account.clone(), bf_rest_server_url.clone()).await {
+            Some(creds) => creds,
+            None => {
+                eprintln!("[error] Credentials not found for account: {}", bf_account);
+                sleep(Duration::from_secs(60)).await; // Retry after 60 seconds
+                continue;
+            }
+        };
+        // Establish TLS connection to Betfair
+        let tls_stream = Arc::new(Mutex::new(
+            connect_betfair_tls_stream(credentials.clone(), bf_stream_server.clone()).await?,
+        ));
+
+        // Spawn order subscription handler
+        tokio::spawn({
+            let tls_stream = tls_stream.clone();
+            async move {
+                if let Err(e) = handle_order_subscription(tls_stream).await {
+                    eprintln!("Error in handle_order_subscription: {}", e);
+                }
+            }
+        });
+
+        sleep(Duration::from_secs(2)).await;
+
+        if let Err(e) = subscribe(tls_stream.clone()).await {
+            eprintln!("Error in subscribe for account {}: {}", bf_account, e);
+            // sleep(Duration::from_secs(10)); // Retry after 10 seconds
+        }
+    }
+}
+
+pub async fn subscribe(
+    tls_stream: Arc<Mutex<TlsStream<TcpStream>>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut buf = String::new();
+    let mut stream_guard = tls_stream.lock().await;
+    let mut stream_reader = BufReader::new(&mut *stream_guard);
+
+    loop {
+        let read_timeout =
+            tokio::time::timeout(Duration::from_secs(60), stream_reader.read_line(&mut buf));
+
+        match read_timeout.await {
+            Ok(Ok(0)) => {
+                eprintln!("Connection closed.");
+                return Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "Connection closed",
+                )));
+            }
+            Ok(Ok(_)) => {
+                if buf.contains("HEARTBEAT")
+                    || buf.contains("initialClk")
+                    || buf.contains("connection")
+                {
+                    buf.clear();
+                    continue;
+                }
+                if buf.contains("id") {
+                    handle_order_change(&buf).await;
+                } else if !buf.is_empty() {
+                    println!("Unhandled {}", buf);
+                }
+                buf.clear();
+            }
+            Ok(Err(e)) => {
+                eprintln!("Error reading from stream: {}", e);
+                return Err(Box::new(e));
+            }
+            Err(_) => {
+                eprintln!("No data for 60 seconds... reconnecting.");
+                return Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "No data for 60 seconds",
+                )));
+            }
+        }
+    }
 }
