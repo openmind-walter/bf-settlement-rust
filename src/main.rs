@@ -133,8 +133,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Accounts for WebSocket handling
     // let accounts = vec!["BFHKD04".to_string()];
-    let end_point = format!("{}/v1/api/bf_account/active", api_server_url);
-    let v = api_server(&end_point, json!({})).await;
+    // let end_point = format!("{}/v1/api/bf_account/active", api_server_url);
+    let v = api_server(
+        &format!("{}/v1/api/bf_account/active", api_server_url),
+        json!({}),
+    )
+    .await;
     let accounts = parse_usernames(v);
     println!("BF Accounts {:#?}", accounts);
     // Spawn the WebSocket task
@@ -142,6 +146,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut handles = Vec::new();
 
         for account in accounts {
+            println!("Listening {}", account);
             let handle = tokio::spawn(async move {
                 match bet_status(account.clone()).await {
                     Ok(_) => println!("Success for account: {}", account),
@@ -517,7 +522,7 @@ async fn unsettled(
                 return extract_bf_bet_ids(json);
             } else {
                 // No JSON returned, return an empty HashMap
-                println!("No JSON");
+                println!("No JSON {}", end_point);
                 return (HashMap::new(), HashSet::new());
             }
         }
