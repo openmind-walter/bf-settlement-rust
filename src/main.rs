@@ -9,6 +9,8 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::env;
 
+use chrono::Local;
+
 use bf_common_utils::get_bf_auth::connect_betfair_tls_stream;
 use bf_common_utils::get_bf_auth::get_bf_auth;
 
@@ -645,7 +647,8 @@ async fn handle_order_change(buf: &str) {
                 for update_order in update_orders {
                     let avg_price = update_order.avp.unwrap_or(0.0);
                     println!(
-                        "BetID {} AveragePriceMatched {} SizeMatched {} SizeCancelled {} SizeLapsed {} SizeRemaining {} SizeVoided {}",
+                        "{} BetID {} AveragePriceMatched {} SizeMatched {} SizeCancelled {} SizeLapsed {} SizeRemaining {} SizeVoided {}",
+                        Local::now().format("%Y-%m-%d %H:%M:%S"),
                         update_order.id,
                         update_order.avp.unwrap_or(0.0),
                         update_order.sm,
@@ -711,7 +714,7 @@ async fn handle_order_subscription(
         op: "orderSubscription".to_string(),
         id: 1,
         order_filter: OrderFilter {},
-        conflateMs: 500,
+        conflateMs: 0,
         heartbeatMs: 5000,
         segmentationEnabled: false,
     };
