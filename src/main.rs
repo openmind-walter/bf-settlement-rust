@@ -225,7 +225,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             api_server(&format!("{}/v1/api/settle_now", api_server_url), json!({})).await;
-            sleep(Duration::from_secs(180)).await;
+            sleep(Duration::from_secs(60)).await;
+            std::process::exit(1);
         }
     });
     tokio::try_join!(ws_task, loop_task)?;
