@@ -27,6 +27,8 @@ use tokio_rustls::TlsStream;
 
 use tokio::time::{sleep, Duration};
 
+const BATCH_SIZE: usize = 50; // Define a suitable batch size
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SettledBet {
     #[serde(rename = "betCount")]
@@ -319,21 +321,28 @@ async fn settle_markets(
         }
     }
 
-    let chunk_size = 5;
-    let total_batches = (settled_markets.len() + chunk_size - 1) / chunk_size;
+    // let chunk_size = 500;
+    // let total_batches = (settled_markets.len() + BATCH_SIZE - 1) / chunk_size;
 
-    println!(
-        "{} | {} | Processing {} bets in {} batches",
-        get_current_datetime(),
-        bf_account,
-        settled_markets.len(),
-        total_batches
-    );
+    // println!(
+    //     "{} | {} | Processing {} bets in {} batches",
+    //     get_current_datetime(),
+    //     bf_account,
+    //     settled_markets.len(),
+    //     total_batches
+    // );
 
     let bf_settlement_ep = format!("{}/bf/settled-order", bf_rest_server_url);
 
     // **Process batches sequentially**
-    for (i, chunk) in settled_markets.chunks(chunk_size).enumerate() {
+    for chunk in settled_markets.chunks(BATCH_SIZE) {
+        println!(
+            "{} | {} | Processing {} bets",
+            get_current_datetime(),
+            bf_account,
+            chunk.to_vec().len()
+        );
+    
         let data: Value = serde_json::json!({
             "bf_username": bf_account,
             "betStatus": "SETTLED",
@@ -341,14 +350,14 @@ async fn settle_markets(
             "customerOrderRefs": get_ids_as_string(&chunk.to_vec(), "ID".to_string())
         });
 
-        println!(
-            "{} | {} | Sending batch {}/{} ({} bets)",
-            get_current_datetime(),
-            bf_account,
-            i + 1,
-            total_batches,
-            chunk.len()
-        );
+        // println!(
+        //     "{} | {} | Sending batch {}/{} ({} bets)",
+        //     get_current_datetime(),
+        //     bf_account,
+        //     i + 1,
+        //     total_batches,
+        //     chunk.len()
+        // );
 
         match make_request::<Value>(
             &bf_settlement_ep,
@@ -399,11 +408,9 @@ async fn settle_markets(
             }
             Err(e) => {
                 println!(
-                    "{} | {} | Error processing batch {}/{}: {}",
+                    "{} | {} | Error processing batch: {}",
                     get_current_datetime(),
                     bf_account,
-                    i + 1,
-                    total_batches,
                     e
                 );
             }
@@ -527,94 +534,97 @@ async fn unsettled_markets(
     unsettled_bets: &Vec<Value>,
     bf_rest_server_url: &String,
     api_server_url: &String,
-    // bf_feed_url: &String,
     bf_account: &String,
     bet_status: String,
 ) {
-    // Now bet_map contains the market_id and associated id/result pairs
-    let bf_settlement_ep = format!("{}/bf/settled-order", bf_rest_server_url);
-    let data: Value = serde_json::json!({
-        "bf_username": bf_account,
-        "betStatus": bet_status,
-        "betIds": get_ids_as_string(&unsettled_bets, "BF_BET_ID".to_string()),
-        "customerOrderRefs": get_ids_as_string(&unsettled_bets, "ID".to_string())
-    });
+    // const BATCH_SIZE: usize = 50; // Define a suitable batch size
 
-    match make_request::<Value>(
-        &bf_settlement_ep,
-        Method::GET,
-        Some(data.clone()),
-        Some(get_headers()),
-    )
-    .await
-    {
-        Ok(response) => {
-            // println!("Check {} Bets: {}", bet_status, response.status);
-            // println!("Response: {:#?}", response);
-            if let Some(json) = response.json {
-                if let Some(data) = json.get("data") {
-                    if let Some(array) = data.as_array() {
-                        let len = array.len();
-                        if len == 0 {
-                            return;
-                        }
-                        println!(
-                            "{} [{}-{}] {} bets",
-                            get_current_datetime(),
-                            bf_account,
-                            bet_status,
-                            len
-                        );
-                    } else {
-                        println!("[Error?] 'data' is not an array: {:?}", data);
-                        return;
-                    }
-                } else {
-                    println!("[Error?] JSON: {}", json);
-                    return;
-                }
+    // Split unsettled_bets into chunks
+    for chunk in unsettled_bets.chunks(BATCH_SIZE) {
+        let bf_settlement_ep = format!("{}/bf/settled-order", bf_rest_server_url);
+        let data: Value = serde_json::json!({
+            "bf_username": bf_account,
+            "betStatus": bet_status,
+            "betIds": get_ids_as_string(&chunk.to_vec(), "BF_BET_ID".to_string()),
+            "customerOrderRefs": get_ids_as_string(&chunk.to_vec(), "ID".to_string())
+        });
 
-                let response = serde_json::from_value::<CancelledBetResponse>(json).unwrap();
-                if response.message == "Success" {
-                    let sb = response.data;
-                    for bet in sb {
-                        if bet.customer_order_ref.is_none() {
-                            eprintln!("Error customerOrderRef is missing");
-                            println!("^ {:?}", bet);
+        match make_request::<Value>(
+            &bf_settlement_ep,
+            Method::GET,
+            Some(data.clone()),
+            Some(get_headers()),
+        )
+        .await
+        {
+            Ok(response) => {
+                if let Some(json) = response.json {
+                    if let Some(data) = json.get("data") {
+                        if let Some(array) = data.as_array() {
+                            let len = array.len();
+                            if len == 0 {
+                                continue;
+                            }
+                            println!(
+                                "{} [{}-{}] {} bets",
+                                get_current_datetime(),
+                                bf_account,
+                                bet_status,
+                                len
+                            );
+                        } else {
+                            println!("[Error?] 'data' is not an array: {:?}", data);
                             continue;
                         }
-                        println!(
-                            "{} | {} | {} {} {:#?}",
-                            get_current_datetime(),
-                            bf_account,
-                            bet.bet_id,
-                            bet.customer_order_ref.clone().unwrap(),
-                            bet // bet.bet_outcome,
-                                // bet.profit,
-                                // // bet.size_settled,
-                                // bet.settled_date
-                        );
-                        let endpoint = format!(
-                            "{}/v1/api/bf_placebet/status/update_unsettled",
-                            &api_server_url
-                        );
-                        api_server(
+                    } else {
+                        println!("[Error?] JSON: {}", json);
+                        continue;
+                    }
+
+                    let response = serde_json::from_value::<CancelledBetResponse>(json).unwrap();
+                    if response.message == "Success" {
+                        let sb = response.data;
+                        for bet in sb {
+                            if bet.customer_order_ref.is_none() {
+                                eprintln!("Error: customerOrderRef is missing");
+                                println!("^ {:?}", bet);
+                                continue;
+                            }
+                            println!(
+                                "{} | {} | {} {} {:#?}",
+                                get_current_datetime(),
+                                bf_account,
+                                bet.bet_id,
+                                bet.customer_order_ref.clone().unwrap(),
+                                bet
+                            );
+                            let endpoint = format!(
+                                "{}/v1/api/bf_placebet/status/update_unsettled",
+                                api_server_url
+                            );
+                            api_server(
                                 &endpoint,
-                                json!({"ID": &bet.customer_order_ref.unwrap(), "BF_BET_ID": &bet.bet_id, "SETTLED_ON": bet.settled_date, "STATUS": bet_status }),
+                                json!({
+                                    "ID": &bet.customer_order_ref.unwrap(),
+                                    "BF_BET_ID": &bet.bet_id,
+                                    "SETTLED_ON": bet.settled_date,
+                                    "STATUS": bet_status
+                                }),
                             )
                             .await;
+                        }
                     }
+                } else {
+                    println!("EP:  {}", bf_settlement_ep);
+                    println!("Sent: {}", data);
+                    println!("No JSON returned.");
                 }
-            } else {
+            }
+            Err(e) => {
                 println!("EP:  {}", bf_settlement_ep);
                 println!("Sent: {}", data);
-                println!("No JSON returned.");
+                println!("Error: {}", e)
             }
-        }
-        Err(e) => {
-            println!("EP:  {}", bf_settlement_ep);
-            println!("Sent: {}", data);
-            println!("Error: {}", e)
         }
     }
 }
