@@ -188,7 +188,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     println!("{} No Inactive Markets", get_current_datetime());
                 } else {
                     for (bf_account, bet_map) in bet_account_map.iter() {
-                        let unsettled_bets = settle_markets(
+                        let mut unsettled_bets = settle_markets(
                             bet_map,
                             &bf_rest_server_url_clone,
                             &api_server_url_clone,
@@ -198,7 +198,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .await;
                         if !unsettled_bets.is_empty() {
                             // println!("Checking Lapsed / Cancelled Bets {:#?}", unsettled_bets);
-                            unsettled_markets(
+                            unsettled_bets = unsettled_markets(
                                 &unsettled_bets,
                                 &bf_rest_server_url_clone,
                                 &api_server_url_clone,
@@ -206,7 +206,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 "CANCELLED".to_string(),
                             )
                             .await;
-                            unsettled_markets(
+                        }
+                        if !unsettled_bets.is_empty() {
+                            unsettled_bets = unsettled_markets(
                                 &unsettled_bets,
                                 &bf_rest_server_url_clone,
                                 &api_server_url_clone,
@@ -214,6 +216,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 "LAPSED".to_string(),
                             )
                             .await;
+                        }
+                        if !unsettled_bets.is_empty() {
                             unsettled_markets(
                                 &unsettled_bets,
                                 &bf_rest_server_url_clone,
@@ -333,6 +337,7 @@ async fn settle_markets(
     // );
 
     let bf_settlement_ep = format!("{}/bf/settled-order", bf_rest_server_url);
+    let mut processed_bet_ids = HashSet::new(); // Track settled bet IDs
 
     // **Process batches sequentially**
     for chunk in settled_markets.chunks(BATCH_SIZE) {
@@ -401,6 +406,7 @@ async fn settle_markets(
                                     }),
                                 )
                                 .await;
+                                processed_bet_ids.insert(bet.bet_id.clone());
                             }
                         }
                     }
@@ -418,6 +424,15 @@ async fn settle_markets(
     }
 
     settled_markets
+    .into_iter()
+    .filter(|bet| {
+        if let Some(bet_id) = bet.get("BF_BET_ID").and_then(|id| id.as_str()) {
+            !processed_bet_ids.contains(bet_id)
+        } else {
+            true // If no BF_BET_ID, retain the bet
+        }
+    })
+    .collect()
 }
 
 // async fn settle_markets(
@@ -536,8 +551,9 @@ async fn unsettled_markets(
     api_server_url: &String,
     bf_account: &String,
     bet_status: String,
-) {
+) -> Vec<Value> {
     // const BATCH_SIZE: usize = 50; // Define a suitable batch size
+    let mut processed_bet_ids = HashSet::new(); // Track settled bet IDs
 
     // Split unsettled_bets into chunks
     for chunk in unsettled_bets.chunks(BATCH_SIZE) {
@@ -612,6 +628,7 @@ async fn unsettled_markets(
                                 }),
                             )
                             .await;
+                            processed_bet_ids.insert(bet.bet_id.clone());
                         }
                     }
                 } else {
@@ -626,7 +643,18 @@ async fn unsettled_markets(
                 println!("Error: {}", e)
             }
         }
+
     }
+    unsettled_bets.clone()
+    .into_iter()
+    .filter(|bet| {
+        if let Some(bet_id) = bet.get("BF_BET_ID").and_then(|id| id.as_str()) {
+            !processed_bet_ids.contains(bet_id)
+        } else {
+            true // If no BF_BET_ID, retain the bet
+        }
+    })
+    .collect()
 }
 
 fn get_headers() -> HashMap<String, String> {
