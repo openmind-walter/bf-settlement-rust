@@ -225,7 +225,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             api_server(&format!("{}/v1/api/settle_now", api_server_url), json!({})).await;
-            sleep(Duration::from_secs(60)).await;
+            sleep(Duration::from_secs(180)).await;
             // std::process::exit(1);
         }
     });
@@ -302,7 +302,6 @@ async fn settle_markets(
     bet_map: &HashMap<String, Vec<Value>>,
     bf_rest_server_url: &String,
     api_server_url: &String,
-    // bf_feed_url: &String,
     bf_account: &String,
     closed_market_ids: &Vec<String>,
 ) -> Vec<Value> {
@@ -316,97 +315,213 @@ async fn settle_markets(
     let mut settled_markets: Vec<Value> = Vec::new();
     for market_id in closed_market_ids {
         if let Some(values) = bet_map.get(market_id) {
-            settled_markets.extend(values.clone()); // Add values to the result
+            settled_markets.extend(values.clone());
         }
     }
 
-    // Now bet_map contains the market_id and associated id/result pairs
+    let chunk_size = 5;
+    let total_batches = (settled_markets.len() + chunk_size - 1) / chunk_size;
+
+    println!(
+        "{} | {} | Processing {} bets in {} batches",
+        get_current_datetime(),
+        bf_account,
+        settled_markets.len(),
+        total_batches
+    );
+
     let bf_settlement_ep = format!("{}/bf/settled-order", bf_rest_server_url);
-    let data: Value = serde_json::json!({
-        "bf_username": bf_account,
-        "betStatus": "SETTLED",
-        "betIds": get_ids_as_string(&settled_markets, "BF_BET_ID".to_string()),
-        "customerOrderRefs": get_ids_as_string(&settled_markets, "ID".to_string())
-    });
 
-    // println!("EP:  {}", bf_settlement_ep);
-    // println!("Sending: {}", data);
+    // **Process batches sequentially**
+    for (i, chunk) in settled_markets.chunks(chunk_size).enumerate() {
+        let data: Value = serde_json::json!({
+            "bf_username": bf_account,
+            "betStatus": "SETTLED",
+            "betIds": get_ids_as_string(&chunk.to_vec(), "BF_BET_ID".to_string()),
+            "customerOrderRefs": get_ids_as_string(&chunk.to_vec(), "ID".to_string())
+        });
 
-    match make_request::<Value>(
-        &bf_settlement_ep,
-        Method::GET,
-        Some(data.clone()),
-        Some(get_headers()),
-    )
-    .await
-    {
-        Ok(response) => {
-            // println!("Check Settled Bets: {}", response.status);
-            if let Some(json) = response.json {
-                if let Some(data) = json.get("data") {
-                    if let Some(array) = data.as_array() {
-                        let len = array.len();
-                        println!(
-                            "{} | [{}-SETTLED] {} bets",
-                            get_current_datetime(),
-                            bf_account,
-                            len
-                        );
-                    } else {
-                        println!("[Error?] 'data' is not an array: {:?}", data);
-                        return settled_markets;
-                    }
-                } else {
-                    println!("[Error?] JSON: {}", json);
-                    return settled_markets;
-                }
+        println!(
+            "{} | {} | Sending batch {}/{} ({} bets)",
+            get_current_datetime(),
+            bf_account,
+            i + 1,
+            total_batches,
+            chunk.len()
+        );
 
-                let response = serde_json::from_value::<SettledBetResponse>(json).unwrap();
-                if response.message == "Success" {
-                    let sb = response.data;
-                    for bet in sb {
-                        if bet.customer_order_ref.is_none() {
-                            eprintln!("Error customerOrderRef is missing");
-                            println!("^ {:?}", bet);
-                            continue;
+        match make_request::<Value>(
+            &bf_settlement_ep,
+            Method::GET,
+            Some(data.clone()),
+            Some(get_headers()),
+        )
+        .await
+        {
+            Ok(response) => {
+                if let Some(json) = response.json {
+                    if let Some(data) = json.get("data") {
+                        if let Some(array) = data.as_array() {
+                            println!(
+                                "{} | [{}-SETTLED] {} bets",
+                                get_current_datetime(),
+                                bf_account,
+                                array.len()
+                            );
                         }
-                        println!(
-                            "{} | {} | {} {} {} {} {} {}",
-                            get_current_datetime(),
-                            bf_account,
-                            bet.bet_id,
-                            bet.customer_order_ref.clone().unwrap(),
-                            bet.bet_outcome,
-                            bet.profit,
-                            bet.size_settled,
-                            bet.settled_date
-                        );
-                        let endpoint = format!(
-                            "{}/v1/api/bf_placebet/status/update_settled",
-                            &api_server_url
-                        );
-                        // println!("[settle] {} {:#?}", bet.bet_id, &bet.customer_order_ref);
-                        api_server(
-                            &endpoint,
-                            json!({"ID": &bet.customer_order_ref.unwrap(), "BF_BET_ID": &bet.bet_id, "RESULT": bet.bet_outcome, "SIZE_SETTLED": bet.size_settled, "SETTLED_ON": bet.settled_date, "PROFIT": bet.profit, "PRICE_MATCHED": bet.price_matched}),
-                        )
-                        .await;
+                    }
+
+                    let response = serde_json::from_value::<SettledBetResponse>(json).unwrap();
+                    if response.message == "Success" {
+                        for bet in response.data {
+                            if let Some(order_ref) = bet.customer_order_ref {
+                                let endpoint = format!(
+                                    "{}/v1/api/bf_placebet/status/update_settled",
+                                    &api_server_url
+                                );
+                                api_server(
+                                    &endpoint,
+                                    json!({
+                                        "ID": order_ref,
+                                        "BF_BET_ID": bet.bet_id,
+                                        "RESULT": bet.bet_outcome,
+                                        "SIZE_SETTLED": bet.size_settled,
+                                        "SETTLED_ON": bet.settled_date,
+                                        "PROFIT": bet.profit,
+                                        "PRICE_MATCHED": bet.price_matched
+                                    }),
+                                )
+                                .await;
+                            }
+                        }
                     }
                 }
-            } else {
-                println!("EP:  {}", bf_settlement_ep);
-                println!("Sent: {}", data);
-                println!("No JSON returned.");
+            }
+            Err(e) => {
+                println!(
+                    "{} | {} | Error processing batch {}/{}: {}",
+                    get_current_datetime(),
+                    bf_account,
+                    i + 1,
+                    total_batches,
+                    e
+                );
             }
         }
-        Err(e) => {
-            println!("EP:  {}", bf_settlement_ep);
-            println!("Sent: {}", data);
-            println!("Error: {}", e)
-        }
     }
+
     settled_markets
 }
+
+// async fn settle_markets(
+//     bet_map: &HashMap<String, Vec<Value>>,
+//     bf_rest_server_url: &String,
+//     api_server_url: &String,
+//     // bf_feed_url: &String,
+//     bf_account: &String,
+//     closed_market_ids: &Vec<String>,
+// ) -> Vec<Value> {
+//     println!(
+//         "{} | {} | [Unsettled] Inactive Market Ids {:?}",
+//         get_current_datetime(),
+//         bf_account,
+//         &closed_market_ids
+//     );
+
+//     let mut settled_markets: Vec<Value> = Vec::new();
+//     for market_id in closed_market_ids {
+//         if let Some(values) = bet_map.get(market_id) {
+//             settled_markets.extend(values.clone()); // Add values to the result
+//         }
+//     }
+
+//     // Now bet_map contains the market_id and associated id/result pairs
+//     let bf_settlement_ep = format!("{}/bf/settled-order", bf_rest_server_url);
+//     let data: Value = serde_json::json!({
+//         "bf_username": bf_account,
+//         "betStatus": "SETTLED",
+//         "betIds": get_ids_as_string(&settled_markets, "BF_BET_ID".to_string()),
+//         "customerOrderRefs": get_ids_as_string(&settled_markets, "ID".to_string())
+//     });
+
+//     // println!("EP:  {}", bf_settlement_ep);
+//     // println!("Sending: {}", data);
+
+//     match make_request::<Value>(
+//         &bf_settlement_ep,
+//         Method::GET,
+//         Some(data.clone()),
+//         Some(get_headers()),
+//     )
+//     .await
+//     {
+//         Ok(response) => {
+//             // println!("Check Settled Bets: {}", response.status);
+//             if let Some(json) = response.json {
+//                 if let Some(data) = json.get("data") {
+//                     if let Some(array) = data.as_array() {
+//                         let len = array.len();
+//                         println!(
+//                             "{} | [{}-SETTLED] {} bets",
+//                             get_current_datetime(),
+//                             bf_account,
+//                             len
+//                         );
+//                     } else {
+//                         println!("[Error?] 'data' is not an array: {:?}", data);
+//                         return settled_markets;
+//                     }
+//                 } else {
+//                     println!("[Error?] JSON: {}", json);
+//                     return settled_markets;
+//                 }
+
+//                 let response = serde_json::from_value::<SettledBetResponse>(json).unwrap();
+//                 if response.message == "Success" {
+//                     let sb = response.data;
+//                     for bet in sb {
+//                         if bet.customer_order_ref.is_none() {
+//                             eprintln!("Error customerOrderRef is missing");
+//                             println!("^ {:?}", bet);
+//                             continue;
+//                         }
+//                         println!(
+//                             "{} | {} | {} {} {} {} {} {}",
+//                             get_current_datetime(),
+//                             bf_account,
+//                             bet.bet_id,
+//                             bet.customer_order_ref.clone().unwrap(),
+//                             bet.bet_outcome,
+//                             bet.profit,
+//                             bet.size_settled,
+//                             bet.settled_date
+//                         );
+//                         let endpoint = format!(
+//                             "{}/v1/api/bf_placebet/status/update_settled",
+//                             &api_server_url
+//                         );
+//                         // println!("[settle] {} {:#?}", bet.bet_id, &bet.customer_order_ref);
+//                         api_server(
+//                             &endpoint,
+//                             json!({"ID": &bet.customer_order_ref.unwrap(), "BF_BET_ID": &bet.bet_id, "RESULT": bet.bet_outcome, "SIZE_SETTLED": bet.size_settled, "SETTLED_ON": bet.settled_date, "PROFIT": bet.profit, "PRICE_MATCHED": bet.price_matched}),
+//                         )
+//                         .await;
+//                     }
+//                 }
+//             } else {
+//                 println!("EP:  {}", bf_settlement_ep);
+//                 println!("Sent: {}", data);
+//                 println!("No JSON returned.");
+//             }
+//         }
+//         Err(e) => {
+//             println!("EP:  {}", bf_settlement_ep);
+//             println!("Sent: {}", data);
+//             println!("Error: {}", e)
+//         }
+//     }
+//     settled_markets
+// }
 
 async fn unsettled_markets(
     unsettled_bets: &Vec<Value>,
