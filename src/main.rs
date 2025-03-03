@@ -782,7 +782,8 @@ pub struct UpdateOrder {
     pub sl: f64,
     pub sc: f64,
     pub sv: f64,
-    pub rac: String,
+    #[serde(default)]
+    pub rac: Option<String>,
     pub rc: String,
     pub rfo: String,
     pub rfs: String,
