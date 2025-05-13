@@ -10,6 +10,8 @@ use std::collections::HashSet;
 use std::env;
 
 use chrono::Local;
+use std::hash::{Hash, Hasher};
+use std::collections::hash_map::DefaultHasher;
 
 use bf_common_utils::get_bf_auth::connect_betfair_tls_stream;
 use bf_common_utils::get_bf_auth::get_bf_auth;
@@ -26,6 +28,9 @@ use tokio::sync::Mutex;
 use tokio_rustls::TlsStream;
 
 use tokio::time::{sleep, Duration};
+
+use std::time::{SystemTime, UNIX_EPOCH};
+use rand::Rng;
 
 const BATCH_SIZE: usize = 50; // Define a suitable batch size
 
@@ -118,6 +123,23 @@ fn parse_usernames(parsed_json: Value) -> Vec<String> {
         }
     }
     usernames
+}
+
+fn unique_int() -> u32 {
+    let mut hasher = DefaultHasher::new();
+    
+    // 1. Get timestamp (truncated to u32)
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as u32;
+    
+    // 2. Add randomness
+    let rand: u32 = rand::thread_rng().gen();
+    
+    // 3. Combine and hash
+    (secs, rand).hash(&mut hasher);
+    hasher.finish() as u32  // Final 32-bit hash
 }
 
 #[tokio::main]
@@ -784,18 +806,22 @@ pub struct UpdateOrder {
     pub sv: f64,
     #[serde(default)]
     pub rac: Option<String>,
-    pub rc: String,
+    pub rc: Option<String>,
     pub rfo: String,
     pub rfs: String,
 }
 
 async fn handle_order_change(buf: &str) {
-    let order_change: Root = serde_json::from_str(&buf).unwrap();
+    // let order_change: Root = serde_json::from_str(&buf).unwrap();
+    let order_change: Root = serde_json::from_str(&buf).unwrap_or_else(|e| {
+        eprintln!("Fatal Parsing error: {}", e); // Log the error
+        std::process::exit(1); // Exit with code 1 (error)
+    });
     let api_server_url = env::var("API_SERVER_URL").expect("API_SERVER_URL not set");
 
     let oc = order_change.oc;
     for o in oc {
-        println!("Market ID {}", o.id);
+        // println!("Market ID {}", o.id);
         let m_orc = o.orc.unwrap_or(vec![]);
         for oc in m_orc {
             if let Some(update_orders) = oc.uo {
@@ -840,26 +866,6 @@ async fn handle_order_change(buf: &str) {
     }
 }
 
-// async fn store_in_db(data: Option<Value>) {
-//     let api_server_url = env::var("API_SERVER_URL").expect("API_SERVER_URL not set");
-//     let end_point = format!("{}/v1/api/bf_placebet/order_change", api_server_url);
-//     let method = Method::POST;
-//     match make_request::<Value>(&end_point, method, data, Some(get_headers())).await {
-//         Ok(response) => {
-//             if let Some(json) = response.json {
-//                 if let Some(status) = json.get("status").and_then(|v| v.as_str()) {
-//                     if status != "ok" {
-//                         println!("[store_in_db] {:?}", json);
-//                     }
-//                 }
-//             } else {
-//                 println!("** Status: {} {}", response.status, end_point);
-//             }
-//         }
-//         Err(e) => eprintln!("Error: {}", e),
-//     }
-// }
-
 async fn handle_order_subscription(
     tls_stream: Arc<Mutex<TlsStream<TcpStream>>>,
 ) -> Result<(), serde_json::Error> {
@@ -867,7 +873,7 @@ async fn handle_order_subscription(
 
     let subscription_request = OrderSubscription {
         op: "orderSubscription".to_string(),
-        id: 1,
+        id: unique_int(),
         order_filter: OrderFilter {},
         conflateMs: 0,
         heartbeatMs: 5000,
