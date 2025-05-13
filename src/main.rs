@@ -873,7 +873,7 @@ async fn handle_order_subscription(
 
     let subscription_request = OrderSubscription {
         op: "orderSubscription".to_string(),
-        id: unique_int(),
+        id: 1, //unique_int(),
         order_filter: OrderFilter {},
         conflateMs: 0,
         heartbeatMs: 5000,
