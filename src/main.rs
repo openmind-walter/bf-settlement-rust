@@ -853,6 +853,9 @@ async fn handle_order_change(buf: &str) {
                             "SIZE_VOIDED": update_order.sv,
                             "PRICE_MATCHED": avg_price,
                         });
+                        if update_order.status == "ELAPSED" {
+                            println!("BF_BET_ID {} Status {}", update_order.id, update_order.status) ;
+                        }
                         sleep(Duration::from_secs(1)).await; // Delay
                         let end_point =
                             format!("{}/v1/api/bf_placebet/order_change", api_server_url);
