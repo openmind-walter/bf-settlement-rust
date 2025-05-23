@@ -812,6 +812,7 @@ pub struct UpdateOrder {
 }
 
 async fn handle_order_change(buf: &str) {
+    println!("Order Change {:#?}", buf);
     // let order_change: Root = serde_json::from_str(&buf).unwrap();
     let order_change: Root = serde_json::from_str(&buf).unwrap_or_else(|e| {
         eprintln!("Fatal Parsing error: {}", e); // Log the error
@@ -857,8 +858,7 @@ async fn handle_order_change(buf: &str) {
                             println!("BF_BET_ID {} Status {}", update_order.id, update_order.status) ;
                         }
                         sleep(Duration::from_secs(1)).await; // Delay
-                        let end_point =
-                            format!("{}/v1/api/bf_placebet/order_change", api_server_url);
+                        let end_point = format!("{}/v1/api/bf_placebet/order_change", api_server_url);
                         api_server(&end_point, data).await;
                     }
                 }
