@@ -810,6 +810,15 @@ pub struct UpdateOrder {
     pub rfo: String,
     pub rfs: String,
 }
+impl UpdateOrder {
+    pub fn persistence_type(&self) -> &str {
+        match self.pt.as_str() {
+            "P" | "PERSIST" => "PERSIST",
+            "L" | "LAPSE" => "LAPSE",
+            _ => self.pt.as_str() // default case
+        }
+    }
+}
 
 async fn handle_order_change(buf: &str) {
     println!("Order Change {:#?}", buf);
@@ -829,9 +838,10 @@ async fn handle_order_change(buf: &str) {
                 for update_order in update_orders {
                     let avg_price = update_order.avp.unwrap_or(0.0);
                     println!(
-                        "{} BetID {} AveragePriceMatched {} SizeMatched {} SizeCancelled {} SizeLapsed {} SizeRemaining {} SizeVoided {}",
+                        "{} BetID | {} | {} AveragePriceMatched {} SizeMatched {} SizeCancelled {} SizeLapsed {} SizeRemaining {} SizeVoided {}",
                         Local::now().format("%Y-%m-%d %H:%M:%S"),
                         update_order.id,
+                        update_order.persistence_type(),
                         update_order.avp.unwrap_or(0.0),
                         update_order.sm,
                         update_order.sc,
@@ -846,6 +856,7 @@ async fn handle_order_change(buf: &str) {
                     {
                         let data = serde_json::json!({
                             "BF_BET_ID": update_order.id,
+                            "PERSISTENCE_TYPE": update_order.persistence_type(),
                             "MARKET_ID": o.id,
                             "SIZE_MATCHED": update_order.sm,
                             "SIZE_REMAINING": update_order.sr,
