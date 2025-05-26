@@ -48,7 +48,7 @@ pub struct SettledBet {
     pub event_id: String,
     #[serde(rename = "eventTypeId")]
     pub event_type_id: String,
-    pub handicap: i32,
+    pub handicap: f64,
     #[serde(rename = "lastMatchedDate")]
     pub last_matched_date: String,
     #[serde(rename = "marketId")]
