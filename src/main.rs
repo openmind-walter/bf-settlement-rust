@@ -856,6 +856,7 @@ async fn handle_order_change(buf: &str) {
                     {
                         let data = serde_json::json!({
                             "BF_BET_ID": update_order.id,
+                            "PRICE": update_order.p,
                             "PERSISTENCE_TYPE": update_order.persistence_type(),
                             "MARKET_ID": o.id,
                             "SIZE_MATCHED": update_order.sm,
