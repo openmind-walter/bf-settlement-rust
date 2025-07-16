@@ -9,6 +9,6 @@ export WS_MAX_MARKETS=3
 export WS_EVENT_TYPE_IDS="7,4339"
 export API_SERVER_URL=http://127.0.0.1:8081
 export SENTRY_ENABLED=true
-export SENTRY_DSN=https://54f7ffc103fb3a0541afe76e9177ad64@o4509564862005248.ingest.us.sentry.io/4509645102186496
+export SENTRY_DSN=https://3209fa7babded815fd0f3301e39d2c64@o4509648546693120.ingest.us.sentry.io/4509667210166272
 cargo run --bin out
 
