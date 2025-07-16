@@ -852,6 +852,7 @@ async fn handle_order_change(buf: &str) {
     // let order_change: Root = serde_json::from_str(&buf).unwrap();
     let order_change: Root = serde_json::from_str(&buf).unwrap_or_else(|e| {
         eprintln!("Fatal Parsing error: {}", e); // Log the error
+        std::process::exit(1); // Exit with code 1 (error)
     });
     let api_server_url = env::var("API_SERVER_URL").expect("API_SERVER_URL not set");
 
