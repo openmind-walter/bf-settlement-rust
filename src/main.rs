@@ -168,13 +168,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("SENTRY_ENABLED is true but SENTRY_DSN is not set. Sentry will not be initialized.");
             None
         }
+        sentry::capture_message("This is a test message from bf-settlement-rust!", sentry::Level::Error);
+        tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
     } else {
         None
     };
-
-    sentry::capture_message("This is a test message from bf-settlement-rust!", sentry::Level::Error);
-    tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
-    std::process::exit(1);
 
     let bf_rest_server_url = env::var("BF_REST_SERVER_URL").expect("BF_REST_SERVER_URL not set");
     let api_server_url = env::var("API_SERVER_URL").expect("API_SERVER_URL not set");
@@ -854,7 +852,6 @@ async fn handle_order_change(buf: &str) {
     // let order_change: Root = serde_json::from_str(&buf).unwrap();
     let order_change: Root = serde_json::from_str(&buf).unwrap_or_else(|e| {
         eprintln!("Fatal Parsing error: {}", e); // Log the error
-        std::process::exit(1); // Exit with code 1 (error)
     });
     let api_server_url = env::var("API_SERVER_URL").expect("API_SERVER_URL not set");
 
