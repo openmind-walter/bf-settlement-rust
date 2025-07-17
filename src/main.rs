@@ -164,12 +164,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ..Default::default()
                 },
             )))
+            sentry::capture_message("This is a test message from bf-settlement-rust!", sentry::Level::Error);
+            tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
         } else {
             eprintln!("SENTRY_ENABLED is true but SENTRY_DSN is not set. Sentry will not be initialized.");
             None
         }
-        sentry::capture_message("This is a test message from bf-settlement-rust!", sentry::Level::Error);
-        tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
     } else {
         None
     };
