@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::env;
-use sentry;
+// use sentry;
 
 use chrono::Local;
 use std::hash::{Hash, Hasher};
@@ -148,31 +148,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // env_logger::init();
     dotenv().ok();
 
-    let sentry_enabled = env::var("SENTRY_ENABLED").unwrap_or_else(|_| "false".to_string());
-    let sentry_dsn = env::var("SENTRY_DSN").ok();
+    // let sentry_enabled = env::var("SENTRY_ENABLED").unwrap_or_else(|_| "false".to_string());
+    // let sentry_dsn = env::var("SENTRY_DSN").ok();
 
-    let _guard = if sentry_enabled == "true" {
-        if let Some(dsn) = sentry_dsn {
-            println!("DSN being used: {}", dsn);
-            println!("Sentry initialized for dev environment.");
-            Some(sentry::init((
-                dsn,
-                sentry::ClientOptions {
-                    release: sentry::release_name!(),
-                    traces_sample_rate: 0.2,
-                    send_default_pii: true,
-                    ..Default::default()
-                },
-            )))
-            sentry::capture_message("This is a test message from bf-settlement-rust!", sentry::Level::Error);
-            tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
-        } else {
-            eprintln!("SENTRY_ENABLED is true but SENTRY_DSN is not set. Sentry will not be initialized.");
-            None
-        }
-    } else {
-        None
-    };
+    // let _guard = if sentry_enabled == "true" {
+    //     if let Some(dsn) = sentry_dsn {
+    //         println!("DSN being used: {}", dsn);
+    //         println!("Sentry initialized for dev environment.");
+    //         Some(sentry::init((
+    //             dsn,
+    //             sentry::ClientOptions {
+    //                 release: sentry::release_name!(),
+    //                 traces_sample_rate: 0.2,
+    //                 send_default_pii: true,
+    //                 ..Default::default()
+    //             },
+    //         )))
+    //         sentry::capture_message("This is a test message from bf-settlement-rust!", sentry::Level::Error);
+    //         tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
+    //     } else {
+    //         eprintln!("SENTRY_ENABLED is true but SENTRY_DSN is not set. Sentry will not be initialized.");
+    //         None
+    //     }
+    // } else {
+    //     None
+    // };
 
     let bf_rest_server_url = env::var("BF_REST_SERVER_URL").expect("BF_REST_SERVER_URL not set");
     let api_server_url = env::var("API_SERVER_URL").expect("API_SERVER_URL not set");
@@ -280,6 +280,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             api_server(&format!("{}/v1/api/settle_now", api_server_url), json!({})).await;
+            api_server(&format!("{}/v1/api/refresh_wallets", api_server_url), json!({})).await;
             sleep(Duration::from_secs(180)).await;
             // std::process::exit(1);
         }
